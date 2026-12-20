@@ -1,0 +1,1052 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>[hidden]{display:none!important}html{color-scheme:light}body{margin:0}</style></head><body>
+<title>Four eyes</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="claude:search" content="Interactive 3D toy of four almond-shaped eyes arranged in an X, each with concentric rings and a pupil that follows your mouse or finger in 3D space. Drag to rotate the scene, switch between light (torn paper) and dark (neon glow) themes, and recolor the eyes, ring lines and pupils. Also known as watching eyes, eye tracker, concentric eyes.">
+<style>
+  /* Layout: full-bleed WebGL stage, small floating control panel bottom-left (bottom sheet on phones). */
+  :root {
+    --bg: #efecec;
+    --ink: #1c1315;
+    --mute: #6d6064;
+    --panel: rgba(255, 255, 255, 0.8);
+    --edge: rgba(40, 12, 18, 0.14);
+    --accent: #c1121f;
+    --chip: rgba(40, 12, 18, 0.06);
+    --tint: #c1121f;
+    --font: "Space Grotesk", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    color-scheme: light;
+  }
+  :root[data-look="dark"] {
+    --bg: #050102;
+    --ink: #f6eaec;
+    --mute: #a58d91;
+    --panel: rgba(20, 6, 9, 0.74);
+    --edge: rgba(255, 190, 198, 0.16);
+    --accent: #ff2231;
+    --chip: rgba(255, 190, 198, 0.08);
+    color-scheme: dark;
+  }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 14px/1.4 var(--font);
+    overflow: hidden;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+    transition: background-color 0.9s ease, color 0.6s ease;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    box-sizing: border-box;
+  }
+  input, output, code { -webkit-user-select: text; user-select: text; }
+  .vig {
+    position: fixed; inset: 0; pointer-events: none;
+    transition: opacity 0.9s ease;
+  }
+  .vig.light {
+    background: radial-gradient(ellipse 75% 70% at 50% 48%, #ffffff 0%, color-mix(in srgb, var(--tint) 6%, #e4e0e0) 100%);
+    opacity: 1;
+  }
+  .vig.dark {
+    background: radial-gradient(ellipse 70% 65% at 50% 52%, color-mix(in srgb, var(--tint) 24%, #000) 0%, #050102 78%);
+    opacity: 0;
+  }
+  :root[data-look="dark"] .vig.light { opacity: 0; }
+  :root[data-look="dark"] .vig.dark { opacity: 1; }
+
+  #gl {
+    position: fixed; inset: 0; width: 100%; height: 100%;
+    display: block; touch-action: none; cursor: grab;
+  }
+  #gl.drag { cursor: grabbing; }
+
+  .brand {
+    position: fixed;
+    top: calc(14px + env(safe-area-inset-top, 0px));
+    left: max(16px, env(safe-area-inset-left, 0px));
+    pointer-events: none;
+  }
+  .brand b {
+    display: block; font-weight: 600; font-size: 13px;
+    letter-spacing: 0.18em; text-transform: uppercase;
+  }
+  .brand span {
+    display: block; margin-top: 2px; color: var(--mute); font-size: 12.5px;
+    transition: opacity 0.8s ease;
+  }
+  .brand span.gone { opacity: 0; }
+
+  .dock {
+    position: fixed; z-index: 5;
+    left: max(16px, env(safe-area-inset-left, 0px));
+    right: max(16px, env(safe-area-inset-right, 0px));
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    display: flex; flex-direction: column; align-items: flex-start; gap: 10px;
+    pointer-events: none;
+  }
+  .dock > * { pointer-events: auto; }
+  .open-btn {
+    font: 600 13px var(--font); letter-spacing: 0.04em;
+    color: var(--ink); background: var(--panel);
+    border: 1px solid var(--edge); border-radius: 999px;
+    padding: 9px 16px; cursor: pointer;
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  }
+  .panel {
+    width: min(320px, 100%); box-sizing: border-box;
+    background: var(--panel); border: 1px solid var(--edge); border-radius: 16px;
+    padding: 14px 16px 16px;
+    backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+    display: grid; gap: 14px;
+    max-height: 62vh; overflow-y: auto;
+  }
+  .panel[hidden] { display: none; }
+  .row { display: grid; gap: 8px; }
+  .lbl {
+    font-size: 11.5px; font-weight: 600; letter-spacing: 0.12em;
+    text-transform: uppercase; color: var(--mute);
+  }
+  .seg { display: grid; grid-template-columns: 1fr 1fr; background: var(--chip); border-radius: 10px; padding: 3px; }
+  .seg button {
+    font: 600 13px var(--font); color: var(--mute); background: transparent;
+    border: 0; border-radius: 8px; padding: 8px 0; cursor: pointer;
+  }
+  .seg button[aria-checked="true"] { background: var(--ink); color: var(--bg); }
+  .color { display: flex; align-items: center; gap: 10px; }
+  .color label { flex: 1; min-width: 0; font-size: 13.5px; }
+  .color code { font: 12px var(--mono); color: var(--mute); min-width: 62px; text-align: right; }
+  input[type="color"] {
+    -webkit-appearance: none; appearance: none;
+    width: 34px; height: 34px; padding: 0; border: 2px solid var(--edge);
+    border-radius: 50%; background: none; cursor: pointer; overflow: hidden;
+  }
+  input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+  input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 50%; }
+  input[type="color"]::-moz-color-swatch { border: 0; border-radius: 50%; }
+  .presets { display: flex; flex-wrap: wrap; gap: 8px; }
+  .presets button {
+    width: 26px; height: 26px; border-radius: 50%; padding: 0; cursor: pointer;
+    border: 2px solid var(--edge);
+  }
+  .presets button:hover { transform: scale(1.12); }
+  .slider { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 10px; }
+  .slider output { font: 12px var(--mono); color: var(--mute); }
+  .slider input { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); margin: 0; }
+  .actions { display: flex; gap: 8px; }
+  .actions button {
+    flex: 1; font: 600 12.5px var(--font); color: var(--ink);
+    background: var(--chip); border: 1px solid var(--edge); border-radius: 10px;
+    padding: 9px 0; cursor: pointer;
+  }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; }
+  .bar .open-btn[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .tog {
+    font: 600 12.5px var(--font); color: var(--ink);
+    background: var(--chip); border: 1px solid var(--edge); border-radius: 10px;
+    padding: 9px 4px; cursor: pointer;
+  }
+  .tog[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+  .seg.four { grid-template-columns: repeat(4, 1fr); }
+  .seg.four button { padding: 8px 0; font-size: 12.5px; }
+  .count { display: flex; justify-content: space-between; align-items: baseline; }
+  .count output { font: 12px var(--mono); color: var(--mute); }
+  .note { margin: 0; font-size: 12.5px; color: var(--mute); }
+  .toast {
+    position: fixed; z-index: 8; left: 50%; transform: translateX(-50%);
+    top: calc(14px + env(safe-area-inset-top, 0px));
+    width: max-content; max-width: min(92vw, 440px); box-sizing: border-box;
+    background: var(--ink); color: var(--bg); border-radius: 12px;
+    padding: 10px 14px; font-size: 13px; line-height: 1.4; text-align: center;
+  }
+  #camPrev {
+    position: fixed; z-index: 4; width: 112px; height: 84px; border-radius: 10px;
+    top: calc(14px + env(safe-area-inset-top, 0px));
+    right: max(16px, env(safe-area-inset-right, 0px));
+    border: 1px solid var(--edge); background: #000;
+  }
+  .zoom {
+    position: fixed; z-index: 4; display: flex; flex-direction: column; gap: 6px;
+    right: max(16px, env(safe-area-inset-right, 0px)); top: 50%; transform: translateY(-50%);
+  }
+  .zoom button {
+    width: 42px; height: 42px; padding: 0; cursor: pointer;
+    font: 600 18px var(--font); color: var(--ink); background: var(--panel);
+    border: 1px solid var(--edge); border-radius: 12px;
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  }
+  .zoom button.small { font-size: 12px; }
+  .nogl {
+    position: fixed; inset: 0; display: none; place-items: center; text-align: center; padding: 24px;
+  }
+  @media (max-width: 520px) {
+    .panel { width: 100%; max-height: 56vh; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    body, .vig, .brand span { transition: none; }
+  }
+</style>
+
+<div class="vig light"></div>
+<div class="vig dark"></div>
+<canvas id="gl" aria-label="Four eyes that follow your pointer. Drag to rotate."></canvas>
+<div class="nogl" id="nogl">This page needs WebGL 2, which this browser did not provide.</div>
+<div class="toast" id="toast" role="status" hidden></div>
+<canvas id="camPrev" width="112" height="84" hidden aria-label="Your camera, mirrored"></canvas>
+<div class="zoom" role="group" aria-label="Zoom">
+  <button type="button" id="zIn" aria-label="Zoom in">+</button>
+  <button type="button" id="zOut" aria-label="Zoom out">&minus;</button>
+  <button type="button" id="zReset" class="small" aria-label="Reset zoom">1&times;</button>
+</div>
+
+<div class="brand">
+  <b>Four eyes</b>
+  <span id="hint">Move over them. Drag to rotate.</span>
+</div>
+
+<div class="dock">
+  <div class="bar">
+    <button class="open-btn" id="openBtn" aria-expanded="true" aria-controls="panel">Customize</button>
+    <button class="open-btn" id="addBtn" type="button">+ Add eye</button>
+    <button class="open-btn" id="lockBtn" type="button" aria-pressed="false">Lock rotation</button>
+    <button class="open-btn" id="camBtn" type="button" aria-pressed="false">Follow me</button>
+  </div>
+  <section class="panel" id="panel" aria-label="Customize the eyes">
+    <div class="row">
+      <div class="lbl" id="themeLbl">Theme</div>
+      <div class="seg" role="radiogroup" aria-labelledby="themeLbl">
+        <button type="button" role="radio" id="thLight" aria-checked="true">Light</button>
+        <button type="button" role="radio" id="thDark" aria-checked="false">Dark</button>
+      </div>
+    </div>
+
+    <div class="row">
+      <div class="lbl">Colors</div>
+      <div class="color"><input type="color" id="cEye" value="#c1121f"><label for="cEye">Eyes</label><code id="hEye">#c1121f</code></div>
+      <div class="presets" id="presets" aria-label="Eye color presets"></div>
+      <div class="color"><input type="color" id="cLine" value="#ffffff"><label for="cLine">Circular lines</label><code id="hLine">#ffffff</code></div>
+      <div class="color"><input type="color" id="cPupil" value="#ffffff"><label for="cPupil">Pupil</label><code id="hPupil">#ffffff</code></div>
+    </div>
+
+    <div class="row slider">
+      <label class="lbl" for="rings">Rings</label><output id="ringsOut" for="rings">5</output>
+      <input type="range" id="rings" min="3" max="9" step="1" value="5">
+    </div>
+
+    <div class="row">
+      <div class="lbl" id="flowLbl">Ring flow (toward the pupil)</div>
+      <div class="seg four" role="radiogroup" aria-labelledby="flowLbl" id="flowSeg">
+        <button type="button" role="radio" data-v="0" aria-checked="false">Off</button>
+        <button type="button" role="radio" data-v="0.5" aria-checked="true">Slow</button>
+        <button type="button" role="radio" data-v="1.2" aria-checked="false">Medium</button>
+        <button type="button" role="radio" data-v="2.6" aria-checked="false">Fast</button>
+      </div>
+      <div class="slider">
+        <label class="lbl" for="flow">Speed</label><output id="flowOut" for="flow">0.5 rings/s</output>
+        <input type="range" id="flow" min="0" max="5" step="0.1" value="0.5">
+      </div>
+      <button type="button" class="tog" id="revBtn" aria-pressed="false">Reverse (outward)</button>
+    </div>
+
+    <div class="row">
+      <div class="lbl">Rotation lock</div>
+      <div class="two">
+        <button type="button" class="tog" id="lockYaw" aria-pressed="false">Left / right: free</button>
+        <button type="button" class="tog" id="lockPitch" aria-pressed="false">Up / down: free</button>
+      </div>
+    </div>
+
+    <div class="row">
+      <div class="lbl">Camera</div>
+      <button type="button" class="tog" id="camBtn2" aria-pressed="false">Eyes follow me (camera)</button>
+      <p class="note" id="camNote">Follows where your face is, on your device. Nothing is recorded or sent.</p>
+    </div>
+
+    <div class="row slider">
+      <label class="lbl" for="zoomR">Zoom</label><output id="zoomOut" for="zoomR">1.0x</output>
+      <input type="range" id="zoomR" min="0" max="100" step="1" value="50">
+    </div>
+
+    <div class="row">
+      <div class="count"><div class="lbl">Eyes</div><output id="eyeCount">4</output></div>
+      <div class="two">
+        <button type="button" class="tog" id="addEye2">+ Add eye</button>
+        <button type="button" class="tog" id="delEye">Remove added</button>
+      </div>
+      <button type="button" class="tog" id="resetPos">Reset eye positions</button>
+      <p class="note">Drag any eye to move it. Drag empty space to rotate.</p>
+    </div>
+
+    <div class="actions">
+      <button type="button" id="resetView">Reset view</button>
+      <button type="button" id="resetColors">Reset colors</button>
+    </div>
+  </section>
+</div>
+
+<script>
+(() => {
+  "use strict";
+
+  /* ---------- tiny mat4 toolkit (column-major, like GL) ---------- */
+  const M = {
+    id() { return new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]); },
+    mul(a, b) {
+      const o = new Float32Array(16);
+      for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+        let s = 0; for (let k = 0; k < 4; k++) s += a[k*4 + r] * b[c*4 + k];
+        o[c*4 + r] = s;
+      }
+      return o;
+    },
+    persp(fov, asp, n, f) {
+      const t = 1 / Math.tan(fov / 2), o = new Float32Array(16);
+      o[0] = t / asp; o[5] = t; o[10] = (f + n) / (n - f); o[11] = -1; o[14] = 2 * f * n / (n - f);
+      return o;
+    },
+    scale(k) { const o = M.id(); o[0] = k; o[5] = k; o[10] = k; return o; },
+    trans(x, y, z) { const o = M.id(); o[12] = x; o[13] = y; o[14] = z; return o; },
+    rotX(a) { const o = M.id(), c = Math.cos(a), s = Math.sin(a); o[5] = c; o[6] = s; o[9] = -s; o[10] = c; return o; },
+    rotY(a) { const o = M.id(), c = Math.cos(a), s = Math.sin(a); o[0] = c; o[2] = -s; o[8] = s; o[10] = c; return o; },
+    basis(ex, ey, ez, p) {
+      return new Float32Array([ex[0],ex[1],ex[2],0, ey[0],ey[1],ey[2],0, ez[0],ez[1],ez[2],0, p[0],p[1],p[2],1]);
+    },
+    rigidInv(m) { // inverse of rotation + translation
+      const o = M.id();
+      o[0]=m[0]; o[1]=m[4]; o[2]=m[8];
+      o[4]=m[1]; o[5]=m[5]; o[6]=m[9];
+      o[8]=m[2]; o[9]=m[6]; o[10]=m[10];
+      o[12] = -(o[0]*m[12] + o[4]*m[13] + o[8]*m[14]);
+      o[13] = -(o[1]*m[12] + o[5]*m[13] + o[9]*m[14]);
+      o[14] = -(o[2]*m[12] + o[6]*m[13] + o[10]*m[14]);
+      return o;
+    },
+    pt(m, p) {
+      return [m[0]*p[0] + m[4]*p[1] + m[8]*p[2] + m[12],
+              m[1]*p[0] + m[5]*p[1] + m[9]*p[2] + m[13],
+              m[2]*p[0] + m[6]*p[1] + m[10]*p[2] + m[14]];
+    },
+    dir(m, d) {
+      return [m[0]*d[0] + m[4]*d[1] + m[8]*d[2],
+              m[1]*d[0] + m[5]*d[1] + m[9]*d[2],
+              m[2]*d[0] + m[6]*d[1] + m[10]*d[2]];
+    }
+  };
+  const norm = v => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0]/l, v[1]/l, v[2]/l]; };
+  const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+  const dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+
+  /* ---------- eye geometry constants ---------- */
+  const A = 1.7;      // half length of the almond
+  const B = 0.7;      // half height
+  const RB = 2.2;     // eyeball radius used for the ring mapping and the dome
+  const BULGE = 0.6;  // how far the dome rises
+  const MX = 0.95, MY = 0.85; // plane margin around the almond (room for shadow / glow)
+  const REST = [0.22, 0];     // pupil rests a little toward the outer tip
+
+  /* ---------- GL setup ---------- */
+  const canvas = document.getElementById("gl");
+  const gl = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: true });
+  if (!gl) { document.getElementById("nogl").style.display = "grid"; return; }
+
+  const VS = `#version 300 es
+  in vec2 aPos;
+  uniform mat4 uMVP;
+  uniform float uA, uB, uRb, uBulge;
+  out vec2 vP;
+  void main() {
+    float r2 = min(dot(aPos, aPos), uA * uA);
+    float z = uBulge * (sqrt(uRb * uRb - r2) - sqrt(uRb * uRb - uA * uA));
+    float R = (uA * uA + uB * uB) / (2.0 * uB);
+    float h = R - uB;
+    float dl = max(length(aPos - vec2(0.0, -h)), length(aPos - vec2(0.0, h))) - R;
+    z *= 1.0 - smoothstep(0.0, 0.5, dl);
+    vP = aPos;
+    gl_Position = uMVP * vec4(aPos, z, 1.0);
+  }`;
+
+  const FS = `#version 300 es
+  precision highp float;
+  in vec2 vP;
+  out vec4 o;
+  uniform float uA, uB, uRb, uBulge, uDark, uSeed, uRings, uPress, uPhase;
+  uniform vec3 uEye, uLine, uPupil, uPaper, uL, uV;
+  uniform vec2 uGaze;
+
+  float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+  float vnoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+  }
+  float fbm(vec2 p) {
+    float s = 0.0, a = 0.5;
+    for (int i = 0; i < 4; i++) { s += a * vnoise(p); p = p * 2.03 + 17.1; a *= 0.5; }
+    return s;
+  }
+  float lens(vec2 p) {
+    float R = (uA * uA + uB * uB) / (2.0 * uB);
+    float h = R - uB;
+    return max(length(p - vec2(0.0, -h)), length(p - vec2(0.0, h))) - R;
+  }
+
+  void main() {
+    vec2 p = vP;
+    vec2 sd = vec2(uSeed * 17.3, uSeed * 9.1);
+
+    // torn outline
+    float dl = lens(p);
+    float tear = (fbm(p * 5.0 + sd) - 0.5) * 0.17 + (vnoise(p * 28.0 + sd) - 0.5) * 0.04;
+    float d = dl + tear;
+    float aa = fwidth(d) + 1e-4;
+    float inside = 1.0 - smoothstep(-aa, aa, d);
+    float rimW = 0.06 + 0.12 * fbm(p * 2.6 + sd * 1.3);
+    float bodyM = 1.0 - smoothstep(-rimW - aa, -rimW + aa, d);
+
+    // ring coordinates on a sphere, centred on the gaze direction
+    float r2 = dot(p, p);
+    vec3 n3 = vec3(p, sqrt(max(uRb * uRb - r2, 0.05))) / uRb;
+    vec3 g = normalize(vec3(uGaze, 1.0));
+    float th = acos(clamp(dot(n3, g), -1.0, 1.0));
+    vec3 ax = normalize(cross(g, vec3(0.0, 1.0, 0.0)));
+    vec3 ay = cross(g, ax);
+    float phi = atan(dot(n3, ay), dot(n3, ax));
+    float w = sin(3.0 * phi + 6.0 * th + uSeed * 6.0)
+            + 0.6 * sin(5.0 * phi - 9.0 * th + uSeed * 3.0 + 1.3)
+            + 0.4 * sin(2.0 * phi + 13.0 * th + uSeed);
+    float t2 = th + 0.02 * w * smoothstep(0.16, 0.55, th);
+
+    float pr = 0.2 * (1.0 - 0.38 * uPress);
+    float ring = pow(max(t2 - pr, 0.0) / 1.05, 1.0 / 1.4) * uRings;
+    float f = fract(ring + uPhase);
+    float au = clamp(fwidth(ring) * 0.8, 0.002, 0.3);
+    float startE = smoothstep(0.0, au, f);
+    float endE = 1.0 - smoothstep(0.72 - au, 0.72 + au, f);
+    float fill = startE * endE;
+    float ap = clamp(fwidth(t2), 1e-4, 0.1);
+    float pupilM = 1.0 - smoothstep(pr - ap, pr + ap, t2);
+
+    float core = smoothstep(0.0, 0.3, f) * (1.0 - smoothstep(0.35, 0.7, f));
+    vec3 eyeC = uEye * (0.86 + 0.32 * uDark * core);
+    vec3 col = mix(uLine, eyeC, fill);
+    col = mix(col, uPupil, pupilM);
+
+    // dome shading + wet gloss
+    float rc = min(r2, uA * uA);
+    vec3 nrm = normalize(vec3(uBulge * p / sqrt(max(uRb * uRb - rc, 0.05)), 1.0));
+    float diff = max(dot(nrm, uL), 0.0);
+    float shade = mix(1.0, 0.72 + 0.38 * diff, mix(0.8, 0.35, uDark));
+    vec3 hv = normalize(uL + uV);
+    float spec = pow(max(dot(nrm, hv), 0.0), 60.0) * 0.5;
+    float soc = smoothstep(-rimW - 0.2, -rimW, d);
+    col *= 1.0 - 0.35 * soc * (1.0 - 0.4 * uDark);
+    col *= shade;
+    col += spec * (0.55 + 0.45 * pupilM);
+
+    // paper lip (light) or glowing lip (dark)
+    vec3 paper = mix(uPaper, uEye * 0.2, uDark);
+    float fib = vnoise(p * vec2(90.0, 14.0) + sd) * 0.06 + vnoise(p * 40.0) * 0.04;
+    vec3 rimC = paper * (0.97 - fib);
+    rimC *= 1.0 - 0.2 * smoothstep(-rimW, 0.0, d) * (1.0 - uDark);
+    rimC = mix(rimC, uEye * 0.95, uDark * smoothstep(-0.035, 0.0, d));
+    vec3 innerCol = mix(rimC, col, bodyM);
+
+    if (!gl_FrontFacing) {
+      innerCol = mix(vec3(0.78), uEye * 0.22, uDark) * (0.92 + 0.08 * vnoise(p * 30.0));
+    }
+
+    // soft shadow (light) / neon glow (dark) outside the outline
+    float ds = lens(p - vec2(0.05, -0.08)) + tear * 0.8;
+    float sh = (1.0 - smoothstep(0.0, 0.22, ds)) * 0.16;
+    float win = 1.0 - smoothstep(0.1, 0.5, d);
+    float glow = exp(-max(d, 0.0) * 5.5) * 0.85;
+    vec4 outc = vec4(uDark * uEye * glow * win * 0.8, (1.0 - uDark) * sh * win);
+
+    o = mix(outc, vec4(innerCol, 1.0), inside);
+  }`;
+
+  function compile(type, src) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    return s;
+  }
+  const prog = gl.createProgram();
+  gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS));
+  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+  gl.useProgram(prog);
+
+  const U = {};
+  ["uMVP","uA","uB","uRb","uBulge","uDark","uSeed","uRings","uPress","uPhase","uEye","uLine","uPupil","uPaper","uL","uV","uGaze"]
+    .forEach(n => U[n] = gl.getUniformLocation(prog, n));
+
+  // grid mesh for one eye (shared)
+  const NX = 96, NY = 48;
+  const pos = new Float32Array((NX + 1) * (NY + 1) * 2);
+  let k = 0;
+  for (let j = 0; j <= NY; j++) for (let i = 0; i <= NX; i++) {
+    pos[k++] = (i / NX * 2 - 1) * (A + MX);
+    pos[k++] = (j / NY * 2 - 1) * (B + MY);
+  }
+  const idx = new Uint16Array(NX * NY * 6);
+  k = 0;
+  for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) {
+    const a = j * (NX + 1) + i, b = a + 1, c = a + NX + 1, d = c + 1;
+    idx[k++] = a; idx[k++] = b; idx[k++] = c; idx[k++] = b; idx[k++] = d; idx[k++] = c;
+  }
+  const vao = gl.createVertexArray();
+  gl.bindVertexArray(vao);
+  const vb = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, vb);
+  gl.bufferData(gl.ARRAY_BUFFER, pos, gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(prog, "aPos");
+  gl.enableVertexAttribArray(loc);
+  gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  const ib = gl.createBuffer();
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
+
+  gl.disable(gl.DEPTH_TEST);
+  gl.disable(gl.CULL_FACE);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+
+  /* ---------- eyes: four in an X on a shallow sphere, more on request ---------- */
+  const RS = 6.5, DIST = 2.1, ANG = 32 * Math.PI / 180;
+  const eyes = [];
+  const MAX_EYES = 20;
+  function layout(e) {
+    const z = Math.sqrt(RS * RS - e.x * e.x - e.y * e.y) - RS;
+    const n = norm([e.x, e.y, z + RS]);
+    const a = Math.atan2(e.y, e.x) + e.jit;
+    const u = [Math.cos(a), Math.sin(a), 0];
+    const d = dot(u, n);
+    const ex = norm([u[0] - n[0] * d, u[1] - n[1] * d, u[2] - n[2] * d]);
+    const ey = cross(n, ex);
+    e.a = a;
+    e.local = M.basis(ex, ey, n, [e.x, e.y, z]);
+  }
+  function makeEye(x, y, scale, jitter, seed, rate, base) {
+    const e = { x, y, x0: x, y0: y, jit: jitter, s: scale, sc: base ? scale : 0, t: base ? 1 : 0, dying: false, base,
+                seed, rate, gx: REST[0], gy: 0, world: null, depth: 0, inv: null, a: 0, local: null };
+    layout(e);
+    return e;
+  }
+  [[-1, 1, 0.13], [1, 1, 0.47], [-1, -1, 0.71], [1, -1, 0.93]].forEach(([sx, sy, seed], i) => {
+    eyes.push(makeEye(sx * DIST * Math.cos(ANG), sy * DIST * Math.sin(ANG), 1, 0, seed, [14, 11, 13, 10][i], true));
+  });
+  function addEye() {
+    const live = eyes.filter(e => !e.dying);
+    if (live.length >= MAX_EYES) return false;
+    const grow = 1 + Math.max(0, live.length - 8) * 0.1;
+    let best = null, bestScore = -1e9;
+    for (let i = 0; i < 120; i++) {
+      const r = Math.sqrt(Math.random()) * grow, th = Math.random() * Math.PI * 2;
+      const x = Math.cos(th) * 5.2 * r, y = Math.sin(th) * 3.1 * r;
+      const s = 0.38 + Math.random() * 0.42;
+      let score = 1e9;
+      for (const e of live) {
+        const gap = Math.hypot(x - e.x, y - e.y) - (A * s + A * e.s) * 0.95;
+        if (gap < score) score = gap;
+      }
+      score -= Math.hypot(x, y) < 1.2 ? 2 : 0;   // keep the middle clear
+      if (score > bestScore) { bestScore = score; best = { x, y, s }; }
+    }
+    const jitter = (Math.random() - 0.5) * 0.7;
+    eyes.push(makeEye(best.x, best.y, best.s, jitter, Math.random(), 9 + Math.random() * 6, false));
+    refit();
+    return true;
+  }
+  function removeEye() {
+    for (let i = eyes.length - 1; i >= 0; i--) {
+      if (!eyes[i].base && !eyes[i].dying) { eyes[i].dying = true; refit(); return true; }
+    }
+    return false;
+  }
+  function extents() {
+    let ex = 0, ey = 0;
+    for (const e of eyes) {
+      if (e.dying) continue;
+      const cA = Math.abs(Math.cos(e.a)), sA = Math.abs(Math.sin(e.a));
+      ex = Math.max(ex, Math.abs(e.x) + e.s * (A * cA + B * sA));
+      ey = Math.max(ey, Math.abs(e.y) + e.s * (A * sA + B * cA));
+    }
+    return [ex + 0.35, ey + 0.2];
+  }
+  let fit = extents();
+  function refit() { fit = extents(); }
+
+  /* ---------- state ---------- */
+  const LOOKS = {
+    light: { eye: "#c1121f", line: "#ffffff", pupil: "#ffffff", paper: "#fbfaf9" },
+    dark:  { eye: "#ff2231", line: "#0a0102", pupil: "#000000", paper: "#1a0a0c" }
+  };
+  const hex2rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
+  const rgb2hex = c => "#" + c.map(v => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, "0")).join("");
+
+  const st = {
+    dark: false, rings: 5, flow: 0.5, rev: false,
+    custom: { eye: null, line: null, pupil: null }
+  };
+  const lock = { yaw: false, pitch: false };
+  const cam = { on: false, stream: null, video: null, nx: 0, ny: 0, seen: 0, method: "", fd: null, timer: 0, busy: false, shown: "" };
+  const camState = { D: 10, shift: 0, asp: 1.7, G: null };
+  const target = { eye: hex2rgb(LOOKS.light.eye), line: hex2rgb(LOOKS.light.line), pupil: hex2rgb(LOOKS.light.pupil), paper: hex2rgb(LOOKS.light.paper), dark: 0 };
+  const cur = { eye: [...target.eye], line: [...target.line], pupil: [...target.pupil], paper: [...target.paper], dark: 0 };
+
+  const root = document.documentElement;
+  const $ = id => document.getElementById(id);
+  const inputs = { eye: $("cEye"), line: $("cLine"), pupil: $("cPupil") };
+  const hexOut = { eye: $("hEye"), line: $("hLine"), pupil: $("hPupil") };
+
+  function applyLook() {
+    const L = LOOKS[st.dark ? "dark" : "light"];
+    ["eye", "line", "pupil"].forEach(key => {
+      const hex = st.custom[key] || L[key];
+      target[key] = hex2rgb(hex);
+      inputs[key].value = hex; hexOut[key].textContent = hex;
+    });
+    target.paper = hex2rgb(L.paper);
+    target.dark = st.dark ? 1 : 0;
+    root.dataset.look = st.dark ? "dark" : "light";
+    root.style.setProperty("--tint", st.custom.eye || L.eye);
+    $("thLight").setAttribute("aria-checked", String(!st.dark));
+    $("thDark").setAttribute("aria-checked", String(st.dark));
+  }
+
+  /* ---------- UI wiring ---------- */
+  $("thLight").onclick = () => { st.dark = false; applyLook(); };
+  $("thDark").onclick = () => { st.dark = true; applyLook(); };
+  ["eye", "line", "pupil"].forEach(key => {
+    inputs[key].addEventListener("input", () => { st.custom[key] = inputs[key].value; applyLook(); });
+  });
+  const PRESETS = [["Crimson", "#d4121f"], ["Orange", "#ff6a00"], ["Gold", "#ffb81c"], ["Mint", "#17d9a0"], ["Azure", "#1f8bff"], ["Violet", "#8f3dff"], ["Magenta", "#ff2fa0"]];
+  PRESETS.forEach(([name, hex]) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.style.background = hex; b.title = name; b.setAttribute("aria-label", "Eye color " + name);
+    b.onclick = () => { st.custom.eye = hex; applyLook(); };
+    $("presets").appendChild(b);
+  });
+  $("rings").addEventListener("input", e => { st.rings = +e.target.value; $("ringsOut").textContent = st.rings; });
+  function setFlow(v) {
+    st.flow = v; $("flow").value = v; $("flowOut").textContent = v.toFixed(1) + " rings/s";
+    $("flowSeg").querySelectorAll("button").forEach(b => b.setAttribute("aria-checked", String(Math.abs(+b.dataset.v - v) < 0.05)));
+  }
+  $("flowSeg").querySelectorAll("button").forEach(b => b.onclick = () => setFlow(+b.dataset.v));
+  $("flow").addEventListener("input", e => setFlow(+e.target.value));
+  $("revBtn").onclick = () => { st.rev = !st.rev; $("revBtn").setAttribute("aria-pressed", String(st.rev)); };
+  function syncLocks() {
+    $("lockYaw").setAttribute("aria-pressed", String(lock.yaw));
+    $("lockYaw").textContent = "Left / right: " + (lock.yaw ? "locked" : "free");
+    $("lockPitch").setAttribute("aria-pressed", String(lock.pitch));
+    $("lockPitch").textContent = "Up / down: " + (lock.pitch ? "locked" : "free");
+    const both = lock.yaw && lock.pitch;
+    $("lockBtn").setAttribute("aria-pressed", String(both));
+    $("lockBtn").textContent = both ? "Rotation locked" : "Lock rotation";
+  }
+  $("lockYaw").onclick = () => { lock.yaw = !lock.yaw; syncLocks(); };
+  $("lockPitch").onclick = () => { lock.pitch = !lock.pitch; syncLocks(); };
+  $("lockBtn").onclick = () => { const v = !(lock.yaw && lock.pitch); lock.yaw = lock.pitch = v; syncLocks(); };
+  function syncCount() { $("eyeCount").textContent = eyes.filter(e => !e.dying).length; }
+  const add = () => { addEye(); syncCount(); hideHint(); };
+  $("addBtn").onclick = add; $("addEye2").onclick = add;
+  $("delEye").onclick = () => { removeEye(); syncCount(); };
+  $("resetColors").onclick = () => { st.custom = { eye: null, line: null, pupil: null }; applyLook(); };
+  $("openBtn").onclick = () => {
+    const p = $("panel"); p.hidden = !p.hidden;
+    $("openBtn").setAttribute("aria-expanded", String(!p.hidden));
+  };
+  if (window.matchMedia("(max-width: 520px)").matches) { $("panel").hidden = true; $("openBtn").setAttribute("aria-expanded", "false"); }
+
+  // start in the viewer's theme when they have one
+  try {
+    const explicit = root.getAttribute("data-theme");
+    st.dark = explicit ? explicit === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
+  } catch (e) {}
+  applyLook();
+  cur.dark = target.dark;
+  ["eye", "line", "pupil", "paper"].forEach(k => cur[k] = [...target[k]]);
+
+  /* ---------- camera, rotation, pointer ---------- */
+  const FOV = 36 * Math.PI / 180, TH = Math.tan(FOV / 2);
+  const view = { yaw: 0, pitch: 0, tyaw: 0, tpitch: 0, zoom: 1, zoomT: 1 };
+  const ptr = { nx: 0, ny: 0, active: false, down: false, touchUntil: 0, last: 0 };
+  let drag = null, press = 0, hinted = false;
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  function setPtr(e) {
+    const r = canvas.getBoundingClientRect();
+    ptr.nx = ((e.clientX - r.left) / r.width) * 2 - 1;
+    ptr.ny = -(((e.clientY - r.top) / r.height) * 2 - 1);
+    ptr.active = true; ptr.touchUntil = 0; ptr.last = performance.now();
+  }
+  function hideHint() { if (!hinted) { hinted = true; $("hint").classList.add("gone"); } }
+
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const pts = new Map();          // active pointers on the canvas (for pinch)
+  let pinch = null, eyeDrag = null;
+
+  function lensD(px, py) {
+    const R = (A * A + B * B) / (2 * B), h = R - B;
+    return Math.max(Math.hypot(px, py + h), Math.hypot(px, py - h)) - R;
+  }
+  function rayO() { return [-camState.shift, 0, camState.D]; }
+  function rayD(nx, ny) { return [nx * TH * camState.asp, ny * TH, -1]; }
+  function pickEye(nx, ny) {
+    if (!camState.G) return null;
+    const o = rayO(), d = rayD(nx, ny);
+    let best = null, bestZ = -1e9;
+    for (const e of eyes) {
+      if (e.dying || e.sc < 0.2 || !e.inv) continue;
+      const ol = M.pt(e.inv, o), dl = M.dir(e.inv, d);
+      if (Math.abs(dl[2]) < 1e-5) continue;
+      const t = -ol[2] / dl[2];
+      if (t <= 0) continue;
+      const px = (ol[0] + t * dl[0]) / e.sc, py = (ol[1] + t * dl[1]) / e.sc;
+      if (lensD(px, py) < 0.1 && e.depth > bestZ) { best = e; bestZ = e.depth; }
+    }
+    return best;
+  }
+  function groupHit(nx, ny, z0) {
+    const Gi = M.rigidInv(camState.G);
+    const o = M.pt(Gi, rayO()), d = M.dir(Gi, rayD(nx, ny));
+    if (Math.abs(d[2]) < 0.04) return null;
+    const t = (z0 - o[2]) / d[2];
+    return [o[0] + t * d[0], o[1] + t * d[1]];
+  }
+  function moveEye(e, x, y) {
+    const r = Math.hypot(x, y), lim = 5.9;
+    if (r > lim) { x *= lim / r; y *= lim / r; }
+    e.x = x; e.y = y; layout(e);
+  }
+
+  function setZoom(z, instant) {
+    view.zoomT = clamp(z, 0.25, 2.5);
+    if (instant) view.zoom = view.zoomT;
+  }
+
+  window.addEventListener("pointermove", e => {
+    setPtr(e);
+    if (pts.has(e.pointerId)) pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch && pts.size >= 2) {
+      const [p1, p2] = [...pts.values()];
+      const dist = Math.hypot(p1.x - p2.x, p1.y - p2.y);
+      if (pinch.dist > 0 && dist > 0) setZoom(view.zoomT * pinch.dist / dist, true);
+      pinch.dist = dist;
+      return;
+    }
+    if (eyeDrag && e.pointerId === eyeDrag.id) {
+      const h = groupHit(ptr.nx, ptr.ny, eyeDrag.z0);
+      if (h) moveEye(eyeDrag.e, h[0] + eyeDrag.ox, h[1] + eyeDrag.oy);
+      return;
+    }
+    if (drag && e.pointerId === drag.id) {
+      if (!lock.yaw) view.tyaw += (e.clientX - drag.x) * 0.005;
+      if (!lock.pitch) view.tpitch = clamp(view.tpitch + (e.clientY - drag.y) * 0.005, -1.25, 1.25);
+      drag.x = e.clientX; drag.y = e.clientY;
+    } else if (!drag && e.target === canvas) {
+      canvas.style.cursor = pickEye(ptr.nx, ptr.ny) ? "move" : "";
+    }
+  });
+  canvas.addEventListener("pointerdown", e => {
+    try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    setPtr(e); hideHint(); ptr.down = true;
+    if (pts.size === 2) {                       // second finger: pinch to zoom
+      drag = null; eyeDrag = null; canvas.classList.remove("drag");
+      const [p1, p2] = [...pts.values()];
+      pinch = { dist: Math.hypot(p1.x - p2.x, p1.y - p2.y) };
+      return;
+    }
+    if (pts.size > 2) return;
+    const hit = pickEye(ptr.nx, ptr.ny);        // on an eye: move it
+    if (hit) {
+      const z0 = hit.local[14], h = groupHit(ptr.nx, ptr.ny, z0);
+      if (h) {
+        eyeDrag = { id: e.pointerId, e: hit, z0, ox: hit.x - h[0], oy: hit.y - h[1] };
+        canvas.style.cursor = "grabbing";
+        return;
+      }
+    }
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY };   // elsewhere: rotate
+    canvas.classList.add("drag");
+  });
+  const up = e => {
+    pts.delete(e.pointerId);
+    if (pts.size < 2) pinch = null;
+    if (drag && e.pointerId === drag.id) { drag = null; canvas.classList.remove("drag"); }
+    if (eyeDrag && e.pointerId === eyeDrag.id) { eyeDrag = null; canvas.style.cursor = ""; }
+    if (pts.size === 0) ptr.down = false;
+    if (e.pointerType === "touch" || e.pointerType === "pen") ptr.touchUntil = performance.now() + 2500;
+  };
+  window.addEventListener("pointerup", up);
+  window.addEventListener("pointercancel", up);
+  document.documentElement.addEventListener("pointerleave", e => { if (e.pointerType === "mouse") ptr.active = false; });
+  window.addEventListener("blur", () => { ptr.active = false; });
+  canvas.addEventListener("wheel", e => {
+    e.preventDefault();
+    setZoom(view.zoomT * Math.exp(e.deltaY * 0.0012));
+  }, { passive: false });
+  canvas.addEventListener("dblclick", e => { if (!pickEye(ptr.nx, ptr.ny)) resetView(); });
+  function resetView() { view.tyaw = 0; view.tpitch = 0; view.zoomT = 1; refit(); }
+
+  /* zoom controls */
+  $("zIn").onclick = () => setZoom(view.zoomT * 0.8);
+  $("zOut").onclick = () => setZoom(view.zoomT * 1.25);
+  $("zReset").onclick = () => setZoom(1);
+  $("zoomR").addEventListener("input", e => setZoom(2.5 * Math.pow(0.1, +e.target.value / 100)));
+  $("resetPos").onclick = () => { eyes.forEach(e => { e.x = e.x0; e.y = e.y0; layout(e); }); refit(); };
+
+  /* ---------- camera: the eyes follow where your face is ---------- */
+  let toastT = 0;
+  function toast(msg) {
+    const t = $("toast"); t.textContent = msg; t.hidden = false;
+    clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 8000);
+  }
+  function syncCam() {
+    ["camBtn", "camBtn2"].forEach(id => $(id).setAttribute("aria-pressed", String(cam.on)));
+    $("camBtn").textContent = cam.on ? "Following you" : "Follow me";
+    $("camBtn2").textContent = cam.on ? "Camera on (tap to stop)" : "Eyes follow me (camera)";
+    $("camPrev").hidden = !cam.on;
+  }
+  function setNote(msg) { if (cam.shown !== msg) { cam.shown = msg; $("camNote").textContent = msg; } }
+  function stopCam() {
+    clearInterval(cam.timer); cam.timer = 0;
+    if (cam.stream) cam.stream.getTracks().forEach(t => t.stop());
+    cam.stream = null; cam.video = null; cam.on = false; cam.busy = false;
+    setNote("Follows where your face is, on your device. Nothing is recorded or sent.");
+    syncCam();
+  }
+  async function startCam() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      toast("This browser does not offer camera access to this page."); return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 320 }, height: { ideal: 240 } }, audio: false });
+      const v = document.createElement("video");
+      v.muted = true; v.playsInline = true; v.srcObject = stream;
+      await v.play();
+      cam.stream = stream; cam.video = v; cam.on = true; cam.seen = 0; cam.fd = null;
+      cam.timer = setInterval(trackStep, 70);
+      setNote("Looking for your face...");
+      syncCam();
+    } catch (err) {
+      stopCam();
+      const blocked = err && (err.name === "NotAllowedError" || err.name === "SecurityError");
+      const framed = window.top !== window;
+      toast(blocked && framed
+        ? "This preview does not allow camera access. Open the downloaded copy of the page in Chrome, Edge or Firefox to use Follow me."
+        : blocked ? "Camera permission was denied. Allow it in the browser's site settings and try again."
+        : "Could not start the camera (" + ((err && err.name) || "unknown error") + ").");
+    }
+  }
+  $("camBtn").onclick = $("camBtn2").onclick = () => { if (cam.on) stopCam(); else startCam(); };
+
+  // Face position without any model download: the Face Detector API where the browser has it,
+  // otherwise the largest skin-coloured blob in a small copy of the frame.
+  const SW = 80, SH = 60;
+  const small = document.createElement("canvas"); small.width = SW; small.height = SH;
+  const sctx = small.getContext("2d", { willReadFrequently: true });
+  function skinBlob(v) {
+    sctx.drawImage(v, 0, 0, SW, SH);
+    const d = sctx.getImageData(0, 0, SW, SH).data, m = new Uint8Array(SW * SH);
+    for (let i = 0, j = 0; i < d.length; i += 4, j++) {
+      const r = d[i], g = d[i + 1], b = d[i + 2];
+      const y = 0.299 * r + 0.587 * g + 0.114 * b;
+      const cb = 128 - 0.1687 * r - 0.3313 * g + 0.5 * b;
+      const cr = 128 + 0.5 * r - 0.4187 * g - 0.0813 * b;
+      m[j] = (y > 45 && cb >= 77 && cb <= 127 && cr >= 133 && cr <= 173) ? 1 : 0;
+    }
+    const lab = new Int32Array(SW * SH), stack = [];
+    let best = null, id = 0;
+    for (let s0 = 0; s0 < m.length; s0++) {
+      if (!m[s0] || lab[s0]) continue;
+      id++; stack.length = 0; stack.push(s0); lab[s0] = id;
+      const list = []; let minY = SH;
+      while (stack.length) {
+        const q = stack.pop(); list.push(q);
+        const x = q % SW, y = (q / SW) | 0;
+        if (y < minY) minY = y;
+        if (x > 0 && m[q - 1] && !lab[q - 1]) { lab[q - 1] = id; stack.push(q - 1); }
+        if (x < SW - 1 && m[q + 1] && !lab[q + 1]) { lab[q + 1] = id; stack.push(q + 1); }
+        if (y > 0 && m[q - SW] && !lab[q - SW]) { lab[q - SW] = id; stack.push(q - SW); }
+        if (y < SH - 1 && m[q + SW] && !lab[q + SW]) { lab[q + SW] = id; stack.push(q + SW); }
+      }
+      if (!best || list.length > best.list.length) best = { list, minY };
+    }
+    if (!best || best.list.length < SW * SH * 0.012) return null;
+    let minX = SW, maxX = 0;
+    for (const q of best.list) { const x = q % SW; if (x < minX) minX = x; if (x > maxX) maxX = x; }
+    const lim = best.minY + (maxX - minX + 1) * 1.25;      // keep the head, drop neck and shoulders
+    let sx = 0, sy = 0, n = 0;
+    for (const q of best.list) { const y = (q / SW) | 0; if (y <= lim) { sx += q % SW; sy += y; n++; } }
+    return [(sx / n + 0.5) / SW, (sy / n + 0.5) / SH];
+  }
+  async function trackStep() {
+    if (cam.busy || !cam.on || !cam.video || cam.video.readyState < 2) return;
+    cam.busy = true;
+    try {
+      const v = cam.video;
+      let r = null;
+      if (cam.fd !== false && "FaceDetector" in window) {
+        try {
+          if (!cam.fd) cam.fd = new FaceDetector({ fastMode: true, maxDetectedFaces: 1 });
+          const faces = await cam.fd.detect(v);
+          cam.method = "face detector";
+          if (faces.length) {
+            const f = faces[0], bb = f.boundingBox;
+            let cx = bb.x + bb.width / 2, cy = bb.y + bb.height * 0.4;
+            const eyesL = (f.landmarks || []).filter(l => l.type === "eye" && l.locations && l.locations.length);
+            if (eyesL.length >= 2) {
+              cx = 0; cy = 0;
+              eyesL.forEach(l => { cx += l.locations[0].x / eyesL.length; cy += l.locations[0].y / eyesL.length; });
+            }
+            r = [cx / v.videoWidth, cy / v.videoHeight];
+          }
+        } catch (_) { cam.fd = false; }
+      }
+      if (cam.fd === false || !("FaceDetector" in window)) { cam.method = "skin tone"; r = skinBlob(v); }
+      const now = performance.now();
+      if (r) {
+        // mirror: your right is the screen's right
+        const tx = clamp((0.5 - r[0]) * 2 * 2.0, -1.4, 1.4);
+        const ty = clamp((0.5 - r[1]) * 2 * 1.8, -1.2, 1.2);
+        if (now - cam.seen > 1500) { cam.nx = tx; cam.ny = ty; }
+        else { cam.nx += (tx - cam.nx) * 0.35; cam.ny += (ty - cam.ny) * 0.35; }
+        cam.seen = now;
+        setNote("Tracking your face (" + cam.method + "). Move around.");
+      } else if (now - cam.seen > 1500) {
+        setNote("Looking for your face. Face the camera in good light.");
+      }
+      const pc = $("camPrev").getContext("2d");
+      pc.save(); pc.translate(112, 0); pc.scale(-1, 1); pc.drawImage(v, 0, 0, 112, 84); pc.restore();
+      if (r) { pc.fillStyle = "#ff2231"; pc.beginPath(); pc.arc((1 - r[0]) * 112, r[1] * 84, 5, 0, 7); pc.fill(); }
+    } finally { cam.busy = false; }
+  }
+  $("resetView").onclick = resetView;
+
+  /* ---------- render loop ---------- */
+  let W = 0, H = 0;
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = Math.max(1, Math.floor(canvas.clientWidth * dpr));
+    H = Math.max(1, Math.floor(canvas.clientHeight * dpr));
+    if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+    gl.viewport(0, 0, W, H);
+  }
+  new ResizeObserver(resize).observe(canvas); resize();
+
+  const LIGHT = norm([-0.3, 0.25, 0.9]);
+  const soft = (x, l) => l * Math.tanh(x / l);
+  const lerp = (a, b, t) => a + (b - a) * t;
+  let shift = 0, Dcur = 0, phase = 0, zShown = -1;
+  let idle = { x: 0, y: 0, z: 5, next: 0 };
+  let tPrev = performance.now();
+
+  function frame(now) {
+    const dt = Math.min(0.05, (now - tPrev) / 1000); tPrev = now;
+    const time = now / 1000;
+    const asp = W / H;
+
+    // scene distance: fit the X with some air around it
+    const ext = fit;
+    const Dt = Math.max(ext[0] / (TH * asp), ext[1] / TH) * view.zoom;
+    if (!Dcur) Dcur = Dt;
+    Dcur += (Dt - Dcur) * (1 - Math.exp(-dt * 3));
+    const D = Dcur;
+    phase = (phase + st.flow * (st.rev ? -1 : 1) * dt) % 1000;
+
+    // rotation with easing, plus a faint idle sway so depth reads before anyone touches it
+    const k = reduce ? 1 : 1 - Math.exp(-dt * 9);
+    view.yaw += (view.tyaw - view.yaw) * k;
+    view.pitch += (view.tpitch - view.pitch) * k;
+    view.zoom += (view.zoomT - view.zoom) * k;
+    const zr = Math.round(100 / view.zoomT) / 100;
+    if (zr !== zShown) { zShown = zr; $("zoomOut").textContent = zr.toFixed(1) + "x"; $("zoomR").value = String(Math.round(-100 * Math.log10(view.zoomT / 2.5))); }
+    const sway = reduce ? [0, 0] : [lock.yaw ? 0 : Math.sin(time * 0.35) * 0.07, lock.pitch ? 0 : Math.cos(time * 0.27) * 0.045];
+    const G = M.mul(M.rotX(view.pitch + sway[1]), M.rotY(view.yaw + sway[0]));
+
+    // theme / color easing
+    const ce = 1 - Math.exp(-dt * 5);
+    cur.dark += (target.dark - cur.dark) * ce;
+    ["eye", "line", "pupil", "paper"].forEach(key => {
+      for (let i = 0; i < 3; i++) cur[key][i] += (target[key][i] - cur[key][i]) * ce;
+    });
+    press += ((ptr.down ? 1 : 0) - press) * (1 - Math.exp(-dt * 12));
+
+    // where the eyes are looking, in world space: the camera (if on), the pointer, or wandering
+    const tNow = performance.now();
+    let src = null;
+    if (cam.on) { if (tNow - cam.seen < 1500) src = cam; }
+    else if (ptr.down || ptr.active || tNow < ptr.touchUntil) src = ptr;
+    const zt = Math.min(3, D * 0.45);
+    let T;
+    if (src) {
+      hideHint();
+      const dd = D - zt;
+      T = [src.nx * TH * asp * dd - shift, src.ny * TH * dd, zt];
+    } else {
+      if (time > idle.next) {
+        idle.x = (Math.random() * 2 - 1) * 3.4; idle.y = (Math.random() * 2 - 1) * 2.1;
+        idle.next = time + 1.6 + Math.random() * 2.6;
+      }
+      T = [idle.x, idle.y, Math.min(5, D * 0.6)];
+    }
+
+    const panelOpen = !$("panel").hidden && window.innerWidth > 900;
+    shift += ((panelOpen ? 0.2 * TH * asp * D : 0) - shift) * (1 - Math.exp(-dt * 6));
+    const P = M.persp(FOV, asp, 0.5, 120);
+    const V = M.trans(shift, 0, -D);
+    const PV = M.mul(P, V);
+    camState.D = D; camState.shift = shift; camState.asp = asp; camState.G = G;
+
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+
+    for (const e of eyes) {
+      e.t = Math.max(0, Math.min(1, e.t + (e.dying ? -1 : 1) * dt / 0.55));
+      const q = e.t - 1, c1 = 1.70158, c3 = c1 + 1;
+      e.sc = e.s * (e.dying ? e.t * e.t * (3 - 2 * e.t) : (e.t <= 0 ? 0 : 1 + c3 * q * q * q + c1 * q * q));
+      e.world = M.mul(G, e.local);
+      e.depth = e.world[14];
+      e.inv = M.rigidInv(e.world);
+      // gaze: direction from the eye to the target, in the eye's own frame
+      const t = M.pt(e.inv, T);
+      const dz = Math.max(t[2], 0.6), len = Math.hypot(t[0], t[1], dz);
+      const gx = soft(REST[0] + (t[0] / len) * 1.1, 0.82);
+      const gy = soft(REST[1] + (t[1] / len) * 1.1, 0.3);
+      const ge = 1 - Math.exp(-dt * e.rate);
+      e.gx += (gx - e.gx) * ge; e.gy += (gy - e.gy) * ge;
+    }
+    for (let i = eyes.length - 1; i >= 0; i--) if (eyes[i].dying && eyes[i].t <= 0) eyes.splice(i, 1);
+    eyes.slice().sort((a, b) => a.depth - b.depth).forEach(e => {
+      if (e.sc < 0.002) return;
+      const mvp = M.mul(M.mul(PV, e.world), M.scale(e.sc));
+      const camLocal = M.pt(e.inv, [0, 0, D]);
+      const Vl = norm(camLocal);
+      const Ll = norm(M.dir(e.inv, LIGHT));
+      gl.uniformMatrix4fv(U.uMVP, false, mvp);
+      gl.uniform1f(U.uA, A); gl.uniform1f(U.uB, B); gl.uniform1f(U.uRb, RB); gl.uniform1f(U.uBulge, BULGE);
+      gl.uniform1f(U.uDark, cur.dark); gl.uniform1f(U.uSeed, e.seed);
+      gl.uniform1f(U.uRings, st.rings); gl.uniform1f(U.uPress, press); gl.uniform1f(U.uPhase, phase);
+      gl.uniform3fv(U.uEye, cur.eye); gl.uniform3fv(U.uLine, cur.line);
+      gl.uniform3fv(U.uPupil, cur.pupil); gl.uniform3fv(U.uPaper, cur.paper);
+      gl.uniform3fv(U.uL, Ll); gl.uniform3fv(U.uV, Vl);
+      gl.uniform2f(U.uGaze, e.gx, e.gy);
+      gl.drawElements(gl.TRIANGLES, idx.length, gl.UNSIGNED_SHORT, 0);
+    });
+
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  // small hook so the behavior can be inspected from the console
+  window.fourEyes = { eyes, view, ptr, cam, camState };
+})();
+</script>
+
+</body></html>
